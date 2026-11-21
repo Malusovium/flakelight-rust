@@ -24,9 +24,41 @@ let
 
   cargoToml = if hasCargoToml then fromTOML (readFile (src + /Cargo.toml)) else { };
   tomlPackage = cargoToml.package or cargoToml.workspace.package or { };
+
+  make_toolchain = fenix_base: targets: release_type:
+    fenix_base.combine ([
+      fenix_base.${release_type}.cargo
+      fenix_base.${release_type}.rustc
+      fenix_base.${release_type}.clippy
+      fenix_base.${release_type}.llvm-tools
+      fenix_base.${release_type}.rust-src
+      fenix_base.${release_type}.rustfmt
+    ] ++ (
+      lib.mapAttrsToList
+      (target: _value:
+        fenix_base.targets.${target}.${release_type}.rust-std
+      )
+      targets
+    ));
+
+  # Should match the config.inputs.fenix.packages.${system}.${mapped_release_type}.toolchain
+  fenix_release_type = {
+    nightly = "complete"; # e.g. config.inputs.fenix.package.x86_64.complete.toolchain
+    beta = "beta";
+    stable = "stable";
+  }.${config.releaseType};
 in
 {
   options = {
+    releaseType = mkOption {
+      type = lib.types.enum
+        [ "nightly"
+          "beta"
+          "stable"
+        ];
+      default = "stable";
+    };
+
     fileset = mkOption {
       type = fileset;
       default = unions [
@@ -387,14 +419,15 @@ in
           # config.inputs.fenix.packages.${prev.system}.stable.withComponents
           # but need to have the esp32 stuff work off of the nightly compiler
           # and not stable. This is a for the future thing.
-          rustToolchain = prev.fenix.stable.withComponents [
-            "cargo"
-            "clippy"
-            "llvm-tools"
-            "rustc"
-            "rust-src"
-            "rustfmt"
-          ];
+          # rustToolchain = prev.fenix.${fenix_release_type}.withComponents [
+          #   "cargo"
+          #   "clippy"
+          #   "llvm-tools"
+          #   "rustc"
+          #   "rust-src"
+          #   "rustfmt"
+          # ];
+          rustToolchain = make_toolchain prev.fenix config.crossSystems fenix_release_type;
           craneLib = (config.inputs.crane.mkLib prev).overrideToolchain (_: final.rustToolchain);
         })
       ];
@@ -610,15 +643,16 @@ in
               pkgsFor.craneLib
             else
               let
-                toolchain =
-                  if target == null then
-                    config.inputs.fenix.packages.${system}.stable.toolchain
-                  else
-                    config.inputs.fenix.packages.${system}.combine [
-                      config.inputs.fenix.packages.${system}.stable.cargo
-                      config.inputs.fenix.packages.${system}.stable.rustc
-                      config.inputs.fenix.packages.${system}.targets.${target}.stable.rust-std
-                    ];
+                # make_toolchain = release_type:
+                #   if target == null then
+                #     config.inputs.fenix.packages.${system}.${release_type}.toolchain
+                #   else
+                #     config.inputs.fenix.packages.${system}.combine [
+                #       config.inputs.fenix.packages.${system}.${release_type}.cargo
+                #       config.inputs.fenix.packages.${system}.${release_type}.rustc
+                #       config.inputs.fenix.packages.${system}.targets.${target}.${release_type}.rust-std
+                #     ];
+                toolchain = make_toolchain config.inputs.fenix.packages.${system} [target] fenix_release_type;
               in
               (config.inputs.crane.mkLib pkgsFor).overrideToolchain (_: toolchain);
 
